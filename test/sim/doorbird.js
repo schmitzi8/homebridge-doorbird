@@ -171,9 +171,10 @@ export class DoorbirdSimulator {
         server.once("error", reject);
         server.listen(port, this.address, resolve);
       });
-    }
 
-    this.#servers = [ api, rtsp ];
+      // Right away, so that stop() closes the first one if the second one fails.
+      this.#servers.push(server);
+    }
   }
 
   // Drop off the network: all connections die and new ones are refused.
