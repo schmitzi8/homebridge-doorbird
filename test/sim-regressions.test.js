@@ -1,7 +1,6 @@
-/* Known bugs, each reproduced end to end against the simulated Doorbird (see test/sim). These tests describe the correct behavior and are marked "todo":
- * they fail today without failing the run. When you fix one, remove its todo, so that it guards the fix from then on.
+/* Regression tests: bugs that were fixed, each reproduced end to end against the simulated Doorbird (see test/sim).
  *
- * Run one with: npm run build && node --test --test-name-pattern="Doorbird offline" test/sim-known-bugs.test.js
+ * Run one with: npm run build && node --test --test-name-pattern="Doorbird offline" test/sim-regressions.test.js
  */
 "use strict";
 
@@ -14,14 +13,14 @@ import { simulatorUnavailable, sleep, stopVideo, until } from "./sim/doorbird.js
 import { join } from "node:path";
 import { networkInterfaces, tmpdir } from "node:os";
 
-const bug = (where, options) => ({ timeout: 90000, todo: "known bug, " + where, ...options });
+const limit = { timeout: 90000 };
 
-describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, () => {
+describe("Regressions", { concurrency: 4, skip: await simulatorUnavailable() }, () => {
   after(stopVideo);
 
   // Setup.
 
-  test("A Doorbird offline when Homebridge starts appears once it is back", bug("src/doorbird-station.ts configureDoorbird()"), async (t) => {
+  test("A Doorbird offline when Homebridge starts appears once it is back", limit, async (t) => {
     const doorbird = newDoorbird(t);
     const homebridge = await startHomebridge(t, { doorbirds: [ doorbird.config() ] });
 
@@ -30,7 +29,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     await homebridge.accessory(doorbird, 20000);
   });
 
-  test("An incomplete entry does not stop the Doorbirds after it", bug("src/doorbird-platform.ts launchDoorbirds()"), async (t) => {
+  test("An incomplete entry does not stop the Doorbirds after it", limit, async (t) => {
     const doorbird = newDoorbird(t);
 
     await doorbird.start();
@@ -40,7 +39,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     await homebridge.accessory(doorbird, 5000);
   });
 
-  test("Hiding every relay keeps the doorbell and the camera", bug("src/doorbird-station.ts configureRelays()"), async (t) => {
+  test("Hiding every relay keeps the doorbell and the camera", limit, async (t) => {
     const doorbird = newDoorbird(t);
 
     await doorbird.start();
@@ -51,7 +50,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.equal(accessory.find(Service.Lock, Characteristic.LockTargetState), undefined);
   });
 
-  test("Special characters in the password work everywhere", bug("src/doorbird-api.ts authUrl()"), async (t) => {
+  test("Special characters in the password work everywhere", limit, async (t) => {
     const doorbird = newDoorbird(t, { password: "p#a/s?s%w:o@rd" });
 
     await doorbird.start();
@@ -63,7 +62,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     await (await LiveView.start(accessory)).waitForVideo();
   });
 
-  test("A Doorbird removed from the configuration disappears from HomeKit", bug("src/doorbird-platform.ts launchDoorbirds()"), async (t) => {
+  test("A Doorbird removed from the configuration disappears from HomeKit", limit, async (t) => {
     const [ stays, removed ] = [ newDoorbird(t), newDoorbird(t) ];
 
     await stays.start();
@@ -82,7 +81,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.ok((await homebridge.serialNumbers()).includes(stays.mac));
   });
 
-  test("Options for the night that cannot work say so in the log", bug("src/doorbird-platform.ts isNight()"), async (t) => {
+  test("Options for the night that cannot work say so in the log", limit, async (t) => {
     const { accessory, doorbird, homebridge } = await simulate(t, { config: { nightVisionDoorbellNight: true }, environment: { TZ: "UTC" } });
     const rings = await accessory.watch(Service.Doorbell, Characteristic.SwitchEvent);
 
@@ -94,7 +93,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
 
   // Light and relay.
 
-  test("Switching the light off while it is off does not switch it on", bug("src/doorbird-station.ts configureNightVision()"), async (t) => {
+  test("Switching the light off while it is off does not switch it on", limit, async (t) => {
     const { accessory, doorbird } = await simulate(t);
 
     await accessory.set(Service.Light, Characteristic.On, false);
@@ -102,7 +101,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.equal(doorbird.count("light-on.cgi"), 0);
   });
 
-  test("HomeKit is told that the relay is unlocked", bug("src/doorbird-station.ts configureRelays()"), async (t) => {
+  test("HomeKit is told that the relay is unlocked", limit, async (t) => {
     const { accessory } = await simulate(t);
     const states = await accessory.watch(Service.Lock, Characteristic.LockCurrentState);
 
@@ -112,7 +111,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.equal(states[0].value, 0);
   });
 
-  test("With two viewers, the light stays on when one of them leaves", bug("src/doorbird-stream.ts stopStream()"), async (t) => {
+  test("With two viewers, the light stays on when one of them leaves", limit, async (t) => {
     const { accessory, doorbird } = await simulate(t, { config: { nightVisionVideo: true }, timers: { 180000: 4000 } });
     const first = await LiveView.start(accessory);
 
@@ -130,7 +129,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
 
   // Events.
 
-  test("The events connection recovers from a Doorbird that accepts it and stays silent", bug("src/doorbird-api.ts openEventMonitor()"), async (t) => {
+  test("The events connection recovers from a Doorbird that accepts it and stays silent", limit, async (t) => {
     const doorbird = newDoorbird(t);
 
     await doorbird.start();
@@ -142,7 +141,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     await until(() => doorbird.monitoring, 15000, "a second connection");
   });
 
-  test("An event split across two packets counts once if high, and not at all if low", bug("src/doorbird-api.ts openEventMonitor()"), async (t) => {
+  test("An event split across two packets counts once if high, and not at all if low", limit, async (t) => {
     const { accessory, doorbird } = await simulate(t);
     const rings = await accessory.watch(Service.Doorbell, Characteristic.SwitchEvent);
     const counts = {};
@@ -162,7 +161,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.deepEqual(counts, { H: 1, L: 0 });
   });
 
-  test("A ring does not wait for the light", bug("src/doorbird-station.ts doorbellEventHandler()"), async (t) => {
+  test("A ring does not wait for the light", limit, async (t) => {
     const { accessory, doorbird } = await simulate(t, { config: { nightVisionDoorbell: true } });
     const rings = await accessory.watch(Service.Doorbell, Characteristic.SwitchEvent);
 
@@ -176,7 +175,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.ok((rings[0].time - start) < 1000, "the ring took " + (rings[0].time - start) + " ms");
   });
 
-  test("The motion command also runs shortly after a ring", bug("src/doorbird-station.ts motionEventHandler()"), async (t) => {
+  test("The motion command also runs shortly after a ring", limit, async (t) => {
     const file = join(tmpdir(), "doorbird-motion-" + process.pid.toString());
 
     t.after(() => rmSync(file, { force: true }));
@@ -193,7 +192,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
 
   // Live view.
 
-  test("The direct stream keeps its sound while the buffer is not ready", bug("src/doorbird-stream.ts startStream()"), async (t) => {
+  test("The direct stream keeps its sound while the buffer is not ready", limit, async (t) => {
     const { accessory, doorbird, homebridge } = await simulate(t);
 
     // The Doorbird refuses video until the plugin gives up on the buffer.
@@ -213,7 +212,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.ok(packets > 100, "only " + packets.toString() + " audible packets in 3 s, about 150 are expected");
   });
 
-  test("Audio that ends right after the connect does not cause a connection storm", bug("src/doorbird-audio-relay.ts connect()"), async (t) => {
+  test("Audio that ends right after the connect does not cause a connection storm", limit, async (t) => {
     const { accessory, doorbird } = await simulate(t);
 
     doorbird.override("audio-receive.cgi", (request, response) => { response.writeHead(200, { "Content-Type": "audio/basic" }).end(); });
@@ -223,7 +222,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.ok(doorbird.count("audio-receive.cgi") <= 10, doorbird.count("audio-receive.cgi").toString() + " connections in 3 s");
   });
 
-  test("A direct stream that the busy Doorbird refuses is retried", bug("src/doorbird-ffmpeg.ts constructor()"), async (t) => {
+  test("A direct stream that the busy Doorbird refuses is retried", limit, async (t) => {
     const { accessory, doorbird } = await simulate(t, { config: { options: [ "Video.Buffer.Disable" ] } });
 
     doorbird.rtspBusy = () => doorbird.rtspConnections === 1;
@@ -237,20 +236,19 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     assert.ok(view.video.at(-1).time > Date.now() - 1000, "the retried stream stopped");
   });
 
-  test("The live view works over IPv6", bug("src/doorbird-stream.ts startStream()",
-    { skip: !networkInterfaces().lo?.some(({ address }) => address === "::1") && "no IPv6 on this machine" }), async (t) => {
+  test("The live view works over IPv6", { ...limit, skip: !networkInterfaces().lo?.some(({ address }) => address === "::1") && "no IPv6 on this machine" }, async (t) => {
     const { accessory } = await simulate(t);
 
     await (await LiveView.start(accessory, { address: "::1" })).waitForVideo();
   });
 
-  test("The live view avoids UDP ports that another program uses", bug("src/doorbird-stream.ts prepareStream()"), async (t) => {
+  test("The live view avoids UDP ports that another program uses", limit, async (t) => {
     const { accessory } = await simulate(t, { takenUdpPorts: 1 });
 
     await (await LiveView.start(accessory)).waitForVideo();
   });
 
-  test("The live view ends when its FFmpeg is killed", bug("src/doorbird-ffmpeg.ts constructor()"), async (t) => {
+  test("The live view ends when its FFmpeg is killed", limit, async (t) => {
     const { accessory, homebridge } = await simulate(t);
     const view = await LiveView.start(accessory);
     const status = async () => Buffer.from(await accessory.get(Service.Camera, Characteristic.StreamingStatus), "base64")[2];
@@ -264,7 +262,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
     await until(async () => (await status()) === 0, 5000, "the camera to be available again");
   });
 
-  test("Talking notices that the Doorbird hung up", bug("src/doorbird-talkback.ts startTalking()"), async (t) => {
+  test("Talking notices that the Doorbird hung up", limit, async (t) => {
     const { accessory, doorbird, homebridge } = await simulate(t);
 
     doorbird.override("audio-transmit.cgi", (request, response) => {
@@ -281,7 +279,7 @@ describe("Known bugs", { concurrency: 4, skip: await simulatorUnavailable() }, (
 
   // Snapshots.
 
-  test("A snapshot that stalls halfway fails in time", bug("src/doorbird-api.ts fetch()"), async (t) => {
+  test("A snapshot that stalls halfway fails in time", limit, async (t) => {
     const { accessory, doorbird } = await simulate(t);
     let response;
 
