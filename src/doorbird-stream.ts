@@ -438,7 +438,7 @@ export class DoorbirdStreamingDelegate implements CameraStreamingDelegate {
 
       if(!useBuffer) {
         this.log.warn("%s: The livestream buffer is not ready, streaming directly from the Doorbird.", this.name);
-        livestream.release("live:" + request.sessionID);
+        livestream.abandon("live:" + request.sessionID);
       }
     }
 

@@ -111,3 +111,23 @@ test("Only a sync sample on the video track counts as a keyframe, not the audio-
   // The trap: homebridge-plugin-utils reads only the first track fragment.
   assert.equal(isKeyframe(audioOnlyFragment), true);
 });
+
+test("Abandoning the buffer stops it at once, unless another consumer needs it", async () => {
+  const factory = new TestLivestreamProcessFactory();
+  let relayStops = 0;
+  const relay = { start: async () => {}, stop: () => relayStops++, url: "tcp://127.0.0.1:1" };
+  const livestream = new DoorbirdLivestream({ audioRelay: relay, debug: () => {}, ffmpegOptions: {}, log: capturingLog().log, name: "Test",
+    processFactory: factory, rtspUrl: "rtsp://doorbird/stream" });
+
+  livestream.acquire("hksv");
+  livestream.acquire("live:1");
+  livestream.abandon("live:1");
+  assert.ok(livestream.isStarted, "the recording still needs the buffer");
+  assert.equal(relayStops, 0);
+
+  livestream.acquire("live:2");
+  livestream.release("hksv");
+  livestream.abandon("live:2");
+  assert.ok(!livestream.isStarted);
+  assert.equal(relayStops, 1, "the Doorbird's audio channel is free for the direct stream");
+});

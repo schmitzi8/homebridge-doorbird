@@ -132,6 +132,16 @@ export class DoorbirdLivestream extends EventEmitter<LivestreamEvents> {
     }, LIVESTREAM_IDLE_TIMEOUT);
   }
 
+  // A consumer gave up on the buffer and connects to the Doorbird itself. If nobody else needs the buffer, stop it now instead of after the idle
+  // time: the Doorbird has a single audio channel, and the two connections would keep taking it from each other.
+  public abandon(reason: string): void {
+    this.release(reason);
+
+    if(!this.demands.size) {
+      this.stop();
+    }
+  }
+
   // Start the buffer: the audio relay first, then FFmpeg.
   private start(): void {
     if(this.running) {

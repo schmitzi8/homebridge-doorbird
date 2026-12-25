@@ -483,6 +483,12 @@ export class DoorbirdStation {
     this.livestream = new DoorbirdLivestream({ audioRelay, debug: this.debug, ffmpegOptions, log: this.log, name: this.name, rtspUrl: this.cameraUrl });
     this.api.on(APIEvent.SHUTDOWN, () => this.livestream?.stop());
 
+    // Keep the buffer running, so that a live view never has to wait for the Doorbird's video to start.
+    if(this.options.includes("VIDEO.BUFFER.ALWAYS")) {
+      this.log("%s: Livestream buffer always on.", this.name);
+      this.livestream.acquire("always");
+    }
+
     return true;
   }
 
