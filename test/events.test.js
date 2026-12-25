@@ -122,3 +122,40 @@ test("A lost events connection reconnects exactly once, and repeated identical f
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("The login is retried until the Doorbird is up", async () => {
+  let requests = 0;
+  const server = http.createServer((request, response) => {
+    if(!request.url.includes("info.cgi")) {
+      response.writeHead(401).end();
+      return;
+    }
+
+    requests++;
+
+    // Still booting twice, then available.
+    if(requests < 3) {
+      response.writeHead(503).end();
+      return;
+    }
+
+    response.end(JSON.stringify({ BHA: { RETURNCODE: "1", VERSION: [{ "DEVICE-TYPE": "Test", FIRMWARE: "000154", PRIMARY_MAC_ADDR: "001122334455", RELAYS: ["1"] }] } }));
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  const { lines, log } = capturingLog();
+  const api = new DoorbirdApi({ debug: () => { /* Not needed here. */ }, log }, "Test", "127.0.0.1:" + server.address().port.toString(), "user", "secret",
+    { eventRetryDelay: 20, eventRetryDelayMax: 40 });
+
+  try {
+    await api.loginWithRetry();
+    assert.equal(requests, 3);
+    assert.equal(api.mac, "001122334455");
+    assert.equal(lines.warn.filter((line) => line.includes("trying again")).length, 2);
+  } finally {
+    api.stopEventMonitor();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

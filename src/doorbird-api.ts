@@ -99,6 +99,14 @@ export class DoorbirdApi {
     return true;
   }
 
+  // Keep trying to log in: after a power cut, Homebridge is often up before the Doorbird.
+  async loginWithRetry(): Promise<void> {
+    for(let delay = this.eventRetryDelayMin; !(await this.login()); delay = Math.min(delay * 2, this.eventRetryDelayMax)) {
+      this.log.warn("%s: Doorbird not available, trying again in %s seconds.", this.getName(), delay / 1000);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
   // Activate night vision on the Doorbird.
   async lightOn(): Promise<boolean> {
     const response = await this.fetch(this.authUrl() + "/bha-api/light-on.cgi", { method: "GET" });

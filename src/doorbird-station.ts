@@ -100,7 +100,9 @@ export class DoorbirdStation {
   private async configureDoorbird(): Promise<boolean> {
 
     // Login to the Doorbird.
-    if(!(await this.dbApi.login()) || !this.dbApi.mac) {
+    await this.dbApi.loginWithRetry();
+
+    if(!this.dbApi.mac) {
       return false;
     }
 
