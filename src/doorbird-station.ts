@@ -58,6 +58,7 @@ export class DoorbirdStation {
   name: string;
   private primaryRelay: string;
   private relayCurrentState: { [index: string]: CharacteristicValue};
+  private shutdown = false;
   private relayTargetState: { [index: string]: CharacteristicValue};
   snapshotUrl!: string;
   private streamingDelegate: DoorbirdStreamingDelegate;
@@ -95,6 +96,7 @@ export class DoorbirdStation {
     // Initialize our connection to the Doorbird API and instantiate our accessory.
     this.dbApi = new DoorbirdApi(platform, this.name, doorbirdConfig.ip, doorbirdConfig.username, doorbirdConfig.password);
     this.api.on(APIEvent.SHUTDOWN, () => {
+      this.shutdown = true;
       clearTimeout(this.loginRetryTimer);
       this.dbApi.stopEventMonitor();
     });
@@ -104,11 +106,20 @@ export class DoorbirdStation {
   }
 
   // Log in to the Doorbird, however long it takes: after a power failure, Homebridge is often up before the Doorbird.
-  private async login(): Promise<string> {
+  // Returns its MAC address, or null if Homebridge shuts down first.
+  private async login(): Promise<string | null> {
     let delay = DOORBIRD_EVENTS_RETRY_DELAY;
 
     for(let first = true; ; first = false) {
-      if(await this.dbApi.login(first) && this.dbApi.mac) { // eslint-disable-line no-await-in-loop
+      const success = await this.dbApi.login(first); // eslint-disable-line no-await-in-loop
+
+      // Homebridge shut down in the meantime. A successful login has opened the events connection again.
+      if(this.shutdown) {
+        this.dbApi.stopEventMonitor();
+        return null;
+      }
+
+      if(success && this.dbApi.mac) {
         return this.dbApi.mac;
       }
 
@@ -129,6 +140,10 @@ export class DoorbirdStation {
   // Configure the Doorbird for HomeKit.
   private async configureDoorbird(): Promise<boolean> {
     const mac = await this.login();
+
+    if(!mac) {
+      return false;
+    }
 
     // Generate this Doorbird's unique identifier.
     const uuid = this.hap.uuid.generate(mac);

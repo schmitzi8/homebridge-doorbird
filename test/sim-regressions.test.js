@@ -29,6 +29,26 @@ describe("Regressions", { concurrency: 4, skip: await simulatorUnavailable() }, 
     await homebridge.accessory(doorbird, 20000);
   });
 
+  test("Homebridge shuts down promptly while a login fails", limit, async (t) => {
+    const doorbird = newDoorbird(t);
+    let answer;
+
+    await doorbird.start();
+    doorbird.override("info.cgi", (request, response) => { answer = () => response.writeHead(500).end(); });
+
+    const homebridge = await startHomebridge(t, { doorbirds: [ doorbird.config() ] });
+
+    await until(() => answer, 5000, "the login");
+
+    const start = Date.now();
+    const stopped = homebridge.stop();
+
+    await sleep(300);
+    answer();
+    await stopped;
+    assert.ok(Date.now() - start < 3000, "Homebridge took " + (Date.now() - start).toString() + " ms to stop");
+  });
+
   test("An incomplete entry does not stop the Doorbirds after it", limit, async (t) => {
     const doorbird = newDoorbird(t);
 
