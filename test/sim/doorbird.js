@@ -49,13 +49,17 @@ export function childProcesses(parent, text) {
   });
 }
 
+// Test files run in parallel processes: derive the loopback addresses from the process ID.
+export const loopbackAddress = (id) => [ 127, 1 + ((process.pid >> 8) & 127), process.pid & 255, id ].join(".");
+
 // A reason to skip the simulator tests, or false if this machine can run them.
 export async function simulatorUnavailable() {
+  const address = loopbackAddress(250);
   const server = net.createServer();
 
   return new Promise((resolve) => {
-    server.once("error", (error) => resolve("cannot listen on 127.0.0.250:80 (" + error.code + "), see test/sim/doorbird.js"));
-    server.listen(80, "127.0.0.250", () => server.close(() => resolve(false)));
+    server.once("error", (error) => resolve("cannot listen on " + address + ":80 (" + error.code + "), see test/sim/doorbird.js"));
+    server.listen(80, address, () => server.close(() => resolve(false)));
   });
 }
 
@@ -70,7 +74,7 @@ class VideoSource {
   }
 
   static async stop() {
-    const source = await this.#shared;
+    const source = await this.#shared?.catch(() => null);
 
     this.#shared = null;
     source?.process.kill("SIGKILL");
@@ -90,12 +94,28 @@ class VideoSource {
       "-x264-params", "keyint=24:min-keyint=24:scenecut=0:bframes=0:repeat-headers=1", "-flags", "+global_header", "-payload_type", "96",
       "-sdp_file", sdpFile, "-f", "rtp", "rtp://127.0.0.1:" + this.socket.address().port + "?pkt_size=1400" ], { stdio: [ "ignore", "ignore", "inherit" ] });
 
-    await new Promise((resolve) => this.socket.once("message", resolve));
+    const timer = setTimeout(() => this.process.kill("SIGKILL"), 10000);
+    let media;
 
-    const media = readFileSync(sdpFile, "utf8").split(/\r?\n/).filter((line) => /^a=(rtpmap|fmtp)/.test(line));
+    try {
+      await new Promise((resolve, reject) => {
+        this.socket.once("message", resolve);
+        this.process.once("error", reject);
+        this.process.once("exit", (code, signal) => reject(new Error("The video encoder ended before it sent anything (" + (signal ?? code) + ").")));
+      });
+
+      media = readFileSync(sdpFile, "utf8").split(/\r?\n/).filter((line) => /^a=(rtpmap|fmtp)/.test(line));
+    } catch(error) {
+      this.process.kill("SIGKILL");
+      this.socket.close();
+
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      rmSync(directory, { force: true, recursive: true });
+    }
 
     this.sdp = [ "v=0", "o=- 0 0 IN IP4 127.0.0.1", "s=Doorbird", "t=0 0", "m=video 0 RTP/AVP 96", "c=IN IP4 0.0.0.0", ...media, "a=control:trackID=1", "" ].join("\r\n");
-    rmSync(directory, { force: true, recursive: true });
 
     return this;
   }

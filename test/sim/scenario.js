@@ -1,13 +1,12 @@
 /* Sets up a simulated Doorbird and a Homebridge for one test, and tears them down when the test ends. */
-import { DoorbirdSimulator } from "./doorbird.js";
+import { DoorbirdSimulator, loopbackAddress } from "./doorbird.js";
 import { Homebridge } from "./homebridge.js";
 
 let count = 0;
 
-// Test files run in parallel processes: derive the loopback addresses from the process ID.
 export function newDoorbird(t, options = {}) {
   const id = ++count;
-  const doorbird = new DoorbirdSimulator({ address: [ 127, 1 + ((process.pid >> 8) & 127), process.pid & 255, id ].join("."),
+  const doorbird = new DoorbirdSimulator({ address: loopbackAddress(id),
     mac: "1CCAE37000" + id.toString(16).padStart(2, "0").toUpperCase(), ...options });
 
   t.after(() => doorbird.stop());
