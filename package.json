@@ -58,7 +58,6 @@
     "daynight": "^2.0.10",
     "execa": "^5.1.1",
     "ffmpeg-for-homebridge": "^2.2.2",
-    "get-port": "^5.1.1",
     "homebridge-plugin-utils": "^2.6.0",
     "node-fetch": "^2.7.0"
   },

@@ -1,7 +1,7 @@
 /* Preloaded into Homebridge by the simulator tests.
  *
  * SIM_TIMERS shortens timers of exactly the given lengths, so that nobody waits for minutes: {"180000":5000} maps the original delay to the new one, in ms.
- * SIM_TAKEN_UDP_PORTS is how many of the next free TCP ports that get-port finds are in use by another program for UDP.
+ * SIM_TAKEN_UDP_PORTS is how many of the next ports that a TCP server gives up again (a search for a free port) are in use by another program for UDP.
  */
 import dgram from "node:dgram";
 import net from "node:net";
@@ -15,7 +15,7 @@ let takenPorts = Number(process.env.SIM_TAKEN_UDP_PORTS || 0);
 const { close } = net.Server.prototype;
 
 net.Server.prototype.close = function(callback) {
-  if((takenPorts > 0) && new Error().stack.includes("get-port")) {
+  if(takenPorts > 0) {
     takenPorts--;
     dgram.createSocket("udp4").bind(this.address().port).unref();
   }

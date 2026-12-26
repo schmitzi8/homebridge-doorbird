@@ -47,7 +47,7 @@ describe("HomeKit Secure Video", { concurrency: 1, skip: await simulatorUnavaila
   });
 
   test("When the recording FFmpeg dies, HomeKit is told that the recording is over",
-    { timeout: 90000, todo: "known bug, src/doorbird-recording.ts handleRecordingStreamRequest()" }, async (t) => {
+    { timeout: 90000 }, async (t) => {
       const doorbird = newDoorbird(t);
 
       await doorbird.start();
