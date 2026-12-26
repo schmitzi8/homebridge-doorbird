@@ -282,6 +282,15 @@ describe("Regressions", { concurrency: 4, skip: await simulatorUnavailable() }, 
     await until(async () => (await status()) === 0, 5000, "the camera to be available again");
   });
 
+  test("With Video.Buffer.Always, the buffer runs before anybody watches, and the live view uses it", limit, async (t) => {
+    const { accessory, doorbird } = await simulate(t, { config: { options: [ "Video.Buffer.Always" ] } });
+
+    await until(() => doorbird.rtspPlaying.size === 1, 15000, "the buffer to stream without a viewer");
+    await sleep(5000);
+    await (await LiveView.start(accessory)).waitForVideo();
+    assert.equal(doorbird.rtspConnections, 1, "the live view opened a connection of its own");
+  });
+
   test("Talking notices that the Doorbird hung up", limit, async (t) => {
     const { accessory, doorbird, homebridge } = await simulate(t);
 
