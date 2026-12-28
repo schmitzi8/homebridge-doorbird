@@ -38,7 +38,7 @@
     "watch": "npm run build && npm link && nodemon"
   },
   "files": [
-    "LICENSE.md",
+    "LICENCE",
     "README.md",
     "config.schema.json",
     "dist"

@@ -123,7 +123,7 @@
                 "type": "string",
                 "title": "Feature Option",
                 "required": false,
-                "description": "Enter only one option per entry. See project page for the complete list of available options.",
+                "description": "Enter only one option per entry, e.g. Video.Buffer.Always to keep the livestream buffer running all the time. See project page for the complete list of available options.",
                 "placeholder": "e.g. Relay.Hide.2 or Audio.TwoWay.Disable"
               }
             }
