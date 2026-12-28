@@ -12,15 +12,17 @@ import { Writable } from "stream";
 import execa from "execa";
 import { Logging, StreamRequestCallback } from "homebridge";
 import { DoorbirdStreamingDelegate } from "./doorbird-stream.js";
-import { FFMPEG_STDERR_TAIL } from "./settings.js";
+import { FFMPEG_STDERR_TAIL, STREAM_START_TIMEOUT } from "./settings.js";
 import { redactUrl } from "./doorbird-util.js";
 
 export class FfmpegProcess {
+  private static readonly codecs = new Map<string, Promise<string>>();
   private readonly debug: (message: string, ...parameters: any[]) => void;
   private readonly log: Logging;
   private readonly process: ChildProcess;
   private killing = false;
   private readonly socket: Socket;
+  private readonly startTimeout: NodeJS.Timeout;
   private stderrTail: string[] = [];
   private timeout?: NodeJS.Timeout;
   private delegate: DoorbirdStreamingDelegate;
@@ -102,9 +104,12 @@ export class FfmpegProcess {
 
           if(/^(Output #0|frame=)/m.test(output)) {
             started = true;
-            output = "";
+            clearTimeout(this.startTimeout);
             this.debug("%s: The stream has started.", delegate.name);
           }
+
+          // Only the last line may continue in the next chunk.
+          output = output.slice(output.lastIndexOf("\n") + 1);
         }
 
         // Keep the last few lines so we can explain an unexpected exit even without debug logging.
@@ -120,6 +125,13 @@ export class FfmpegProcess {
         });
       });
     }
+
+    // FFmpeg can also hang on an input that never delivers anything. HomeKit already has its answer and may never stop the stream, so we do.
+    this.startTimeout = setTimeout(() => {
+      this.log.error("%s: The video stream did not start within %s seconds.", delegate.name, STREAM_START_TIMEOUT / 1000);
+      this.stderrTail.forEach((line: string) => this.log.error("%s: ffmpeg: %s", delegate.name, line));
+      abandon(new Error(delegate.name + ": The video stream did not start."));
+    }, STREAM_START_TIMEOUT);
 
     // Error handling.
     this.process.on("error", (error: Error) => {
@@ -141,6 +153,7 @@ export class FfmpegProcess {
 
       // Release the watchdog so that a retry can bind the same return port, and is not stopped by the old timer.
       clearTimeout(this.timeout);
+      clearTimeout(this.startTimeout);
       this.closeSocket();
 
       // The Doorbird refuses new streams while it is busy with its own events (ring, motion). Give it another chance before we fail.
@@ -172,13 +185,21 @@ export class FfmpegProcess {
     if(this.timeout) {
       clearTimeout(this.timeout);
     }
+    clearTimeout(this.startTimeout);
     this.closeSocket();
     this.process.kill("SIGKILL");
   }
 
-  // Validate whether or not we have a specific codec available to us in FFmpeg.
+  // Validate whether or not we have a specific codec available to us in FFmpeg. We ask each FFmpeg only once, unless it fails to answer.
   static async codecEnabled(videoProcessor: string, codec: string): Promise<boolean> {
-    const output = await execa(videoProcessor, ["-codecs"]);
-    return output.stdout.includes(codec);
+    let codecs = FfmpegProcess.codecs.get(videoProcessor);
+
+    if(!codecs) {
+      codecs = execa(videoProcessor, ["-codecs"]).then((output) => output.stdout);
+      FfmpegProcess.codecs.set(videoProcessor, codecs);
+      codecs.catch(() => FfmpegProcess.codecs.delete(videoProcessor));
+    }
+
+    return (await codecs).includes(codec);
   }
 }

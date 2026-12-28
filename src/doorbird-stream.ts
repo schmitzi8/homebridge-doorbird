@@ -87,7 +87,7 @@ export class DoorbirdStreamingDelegate implements CameraStreamingDelegate {
   pendingSessions: Record<string, SessionInfo> = {};
   ongoingSessions: Record<string, FfmpegProcess> = {};
   audioSessions: Record<string, DoorbirdAudioProxy> = {};
-  private launches: Record<string, { address: string, attempts: number, command: string, videoReturnPort: number }> = {};
+  private launches: Record<string, { address: string, attempts: number, command: string, timer?: NodeJS.Timeout, videoReturnPort: number }> = {};
   private bufferSessions: Record<string, { livestream: DoorbirdLivestream, onFragment: (data: Buffer) => void, onRestart: () => void, writer: BackpressureWriter }> = {};
 
   // The last snapshot from the livestream buffer, and a decode in progress.
@@ -394,8 +394,9 @@ export class DoorbirdStreamingDelegate implements CameraStreamingDelegate {
 
     // Should we use night vision?
     if(this.doorbird.config.nightVisionVideo || (this.doorbird.config.nightVisionVideoNight && this.platform.isNight())) {
-      await this.doorbird.activateNightVision();
+      // Set this first: if the stream is stopped while we wait for the light, stopStream resets it.
       this.needNightVision = true;
+      await this.doorbird.activateNightVision();
     }
 
     callback(undefined, response);
@@ -651,7 +652,7 @@ export class DoorbirdStreamingDelegate implements CameraStreamingDelegate {
     launch.attempts++;
     this.log.info("%s: Retrying the video stream in %s ms (attempt %s of %s).", this.name, STREAM_RETRY_DELAY, launch.attempts, STREAM_RETRIES);
 
-    setTimeout(() => {
+    launch.timer = setTimeout(() => {
 
       // The session was stopped in the meantime.
       if(!this.ongoingSessions[sessionId] || (this.launches[sessionId] !== launch)) {
@@ -667,6 +668,7 @@ export class DoorbirdStreamingDelegate implements CameraStreamingDelegate {
   public stopStream(sessionId: string): void {
     try {
       delete this.pendingSessions[sessionId];
+      clearTimeout(this.launches[sessionId]?.timer);
       delete this.launches[sessionId];
 
       const bufferSession = this.bufferSessions[sessionId];

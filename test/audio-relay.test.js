@@ -4,6 +4,8 @@
  * burst on reconnect. The relay's client must see about 8000 bytes per second regardless.
  */
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { format } from "node:util";
 import { test } from "node:test";
 import http from "node:http";
 import net from "node:net";
@@ -198,3 +200,92 @@ for(const respondFirst of [ false, true ]) {
     assert.equal(messages.filter((message) => message.includes("Audio from the Doorbird is back")).length, 1);
   });
 }
+
+for(const restart of [ false, true ]) {
+  test("stopping the relay while it starts leaves no listening socket behind" + (restart ? ", even when it starts again right away" : ""), async (t) => {
+    const relay = new DoorbirdAudioRelay({ debug: () => {}, log: quietLog, name: "Test",
+      openReceive: () => http.request({ hostname: "127.0.0.1", port: 1, path: "/", method: "GET" }) });
+    const listen = t.mock.method(net.Server.prototype, "listen");
+    const listening = () => listen.mock.calls.filter((call) => call.this.listening).length;
+    const starts = [ relay.start() ];
+
+    relay.stop();
+
+    if(restart) {
+      starts.push(relay.start());
+    }
+
+    await Promise.all(starts);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(listen.mock.callCount(), starts.length);
+    assert.equal(listening(), restart ? 1 : 0);
+    assert.equal(relay.isRunning, restart);
+    relay.stop();
+    assert.equal(listening(), 0);
+  });
+}
+
+// A Doorbird that answers every connection with HTTP 200 and then sends what play(response) makes it send, on a simulated clock. Returns the
+// pauses before each reconnect, and the warnings.
+async function reconnects(t, count, play) {
+  const pauses = [];
+  const warnings = [];
+  let ended = null;
+  let stall;
+
+  t.mock.timers.enable({ apis: [ "Date", "setTimeout" ], now: 1000 });
+
+  const log = Object.assign(() => {}, { debug: () => {}, error: () => {}, info: () => {}, warn: (...message) => warnings.push(format(...message)) });
+  const relay = new DoorbirdAudioRelay({ debug: () => {}, log, name: "Test", openReceive: () => {
+    if(ended !== null) {
+      pauses.push(Date.now() - ended);
+    }
+
+    return Object.assign(new EventEmitter(), { destroy: () => {}, end: () => {}, setTimeout: (timeout, callback) => { stall = callback; } });
+  } });
+
+  await relay.start();
+
+  while(pauses.length < count) {
+    const response = Object.assign(new EventEmitter(), { destroy: () => {}, statusCode: 200 });
+
+    relay.request.emit("response", response);
+    play(response);
+
+    // Nothing more arrives for the stall timeout.
+    t.mock.timers.tick(10000);
+    ended = Date.now();
+    stall();
+
+    for(const connections = pauses.length; pauses.length === connections;) {
+      t.mock.timers.tick(100);
+    }
+  }
+
+  relay.stop();
+
+  return { pauses, warnings };
+}
+
+test("relay backs off when the Doorbird accepts the connection but sends no audio, and says so correctly", async (t) => {
+  const { pauses, warnings } = await reconnects(t, 6, () => { /* Headers only. */ });
+
+  assert.deepEqual(pauses, [ 1000, 2000, 4000, 8000, 10000, 10000 ]);
+  assert.deepEqual(warnings.filter((line) => line.includes("keeps failing")),
+    [ "Test: The Doorbird audio stream keeps failing, retrying in 4 seconds, then less often, up to every 10 seconds." ]);
+});
+
+test("a single burst of audio does not end the backoff, a few seconds of audio do", async (t) => {
+  let connections = 0;
+
+  const { pauses } = await reconnects(t, 4, (response) => {
+    response.emit("data", Buffer.alloc(1024));
+
+    if(++connections === 4) {
+      t.mock.timers.tick(5000);
+      response.emit("data", Buffer.alloc(1024));
+    }
+  });
+
+  assert.deepEqual(pauses, [ 1000, 2000, 4000, 1000 ]);
+});

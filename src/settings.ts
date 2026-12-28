@@ -39,6 +39,9 @@ export const DOORBIRD_UNLOCK_DURATION = 5;
 export const STREAM_RETRIES = 2;
 export const STREAM_RETRY_DELAY = 1500;
 
+// How long FFmpeg may take to start a live view, in milliseconds. It usually takes a second or two, at night up to three more for the next keyframe.
+export const STREAM_START_TIMEOUT = 15000;
+
 // Delay before we retry a failed snapshot request.
 export const SNAPSHOT_RETRY_DELAY = 600;
 
