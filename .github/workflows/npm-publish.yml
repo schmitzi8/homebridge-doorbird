@@ -12,6 +12,7 @@ permissions:
 jobs:
   npm-publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - name: Checkout the repository.
       uses: actions/checkout@v4
@@ -24,6 +25,13 @@ jobs:
 
     - name: Install the package with a clean slate.
       run: npm ci
+
+    # The simulated Doorbird listens on port 80, like the real one.
+    - name: Allow the tests to use port 80.
+      run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
+
+    - name: Build and test.
+      run: npm test
 
     - name: Publish the package to NPM.
       run: |

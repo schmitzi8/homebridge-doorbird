@@ -38,7 +38,7 @@
     "watch": "npm run build && npm link && nodemon"
   },
   "files": [
-    "LICENSE.md",
+    "LICENCE",
     "README.md",
     "config.schema.json",
     "dist"
@@ -51,7 +51,7 @@
     "@typescript-eslint/parser": "^8.72.1",
     "eslint": "^8.57.1",
     "homebridge": "^2.4.0",
-    "rimraf": "^5.0.10",
+    "rimraf": "^6.1.6",
     "typescript": "^5.9.3"
   },
   "dependencies": {
@@ -60,6 +60,11 @@
     "ffmpeg-for-homebridge": "^2.2.2",
     "homebridge-plugin-utils": "^2.6.0",
     "node-fetch": "^2.7.0"
+  },
+  "overrides": {
+    "ffmpeg-for-homebridge": {
+      "tar": "^8.2.3"
+    }
   },
   "type": "module"
 }

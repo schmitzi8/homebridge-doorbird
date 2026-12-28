@@ -13,6 +13,7 @@ import { CameraController, CameraRecordingConfiguration, CameraRecordingDelegate
 import { DoorbirdLivestream, SegmentRole } from "./doorbird-livestream.js";
 import { RECORDING_EARLY_END_WARNING, RECORDING_VIDEO_AGE_WARNING } from "./settings.js";
 import { redactUrl } from "./doorbird-util.js";
+import { setTimeout as sleep } from "node:timers/promises";
 
 // A single zero byte with isLast tells HomeKit there is nothing to record.
 const END_OF_STREAM = Buffer.alloc(1, 0);
@@ -177,17 +178,11 @@ export class DoorbirdRecordingDelegate implements CameraRecordingDelegate {
           const delay = ((segment.kind === "init") || (this.session.segmentsOut <= 1)) ? 0 : (lastYield + pacingInterval) - Date.now();
 
           if(delay > 0) {
-            await new Promise<void>((resolve) => {
-              const timer = setTimeout(resolve, delay);
-
-              combined.addEventListener("abort", () => {
-                clearTimeout(timer);
-                resolve();
-              }, { once: true });
-            });
+            await sleep(delay, undefined, { signal: combined }).catch(() => { /* Aborted, we check that next. */ });
           }
 
-          if(!this.transmitting || signal?.aborted) {
+          // HomeKit closed the stream, or the buffer restarted or ended: this fragment belongs to the old timeline.
+          if(!this.transmitting || combined.aborted) {
             break;
           }
 

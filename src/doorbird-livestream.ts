@@ -189,6 +189,13 @@ export class DoorbirdLivestream extends EventEmitter<LivestreamEvents> {
       await this.audioRelay.start();
     } catch(error) {
       this.log.error("%s: Unable to start the audio relay: %s", this.name, redactUrl(error instanceof Error ? error.message : String(error)));
+
+      // Without the relay's port, FFmpeg could not open its audio input. Try again later, like after a failed FFmpeg.
+      if(this.running && (generation === this.generation)) {
+        this.handleExit(null);
+      }
+
+      return;
     }
 
     if(!this.running || (generation !== this.generation)) {
@@ -231,8 +238,8 @@ export class DoorbirdLivestream extends EventEmitter<LivestreamEvents> {
     }
   }
 
-  // FFmpeg is gone. Tell the consumers and try again.
-  private handleExit(process: LivestreamProcess): void {
+  // FFmpeg is gone, or was never started because the audio relay failed. Tell the consumers and try again.
+  private handleExit(process: LivestreamProcess | null): void {
     const produced = this._initSegment !== null;
 
     this.disarmStallWatchdog();
@@ -244,7 +251,7 @@ export class DoorbirdLivestream extends EventEmitter<LivestreamEvents> {
 
     if(this.failures === LIVESTREAM_FAILURE_LOG_THRESHOLD) {
       this.log.warn("%s: The livestream buffer cannot start, retrying. Last FFmpeg output:", this.name);
-      ("stderrLog" in process ? (process as { stderrLog: string[] }).stderrLog : []).slice(-5)
+      ((process && ("stderrLog" in process)) ? (process as { stderrLog: string[] }).stderrLog : []).slice(-5)
         .forEach((line) => this.log.warn("%s: ffmpeg: %s", this.name, redactUrl(line)));
     } else if(produced) {
       this.debug("%s: Livestream buffer ended, restarting.", this.name);
@@ -428,6 +435,10 @@ export class DoorbirdLivestream extends EventEmitter<LivestreamEvents> {
   public whenReady(timeout: number): Promise<boolean> {
     if(this.isReady) {
       return Promise.resolve(true);
+    }
+
+    if(!this.running) {
+      return Promise.resolve(false);
     }
 
     return new Promise<boolean>((resolve) => {

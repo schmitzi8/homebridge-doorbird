@@ -9,7 +9,7 @@ WORKDIR /src
 COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci
 COPY src ./src
-COPY config.schema.json README.md ./
+COPY config.schema.json LICENCE README.md ./
 RUN npm run build && npm pack
 
 # Runtime: Homebridge and exactly this plugin.

@@ -2,6 +2,7 @@
 "use strict";
 
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import { format } from "node:util";
 import { DoorbirdRecordingDelegate } from "../dist/doorbird-recording.js";
@@ -144,3 +145,48 @@ test("The init segment and the first fragment go out right away, later fragments
   assert.ok(times[2].at >= 4000, "second fragment paced, at " + times[2].at + " ms");
   assert.equal(lines.warn.length, 0);
 });
+
+for(const event of [ "discontinuity", "terminated" ]) {
+  test("No fragment of the old buffer goes out after a " + event + " during the pause between fragments", async () => {
+    const livestream = Object.assign(new EventEmitter(), { configuredDuration: 10000, isReady: true, segmentLength: 100, time: 10000, transmitStop: () => {},
+      videoAge: 200 });
+    const delegate = new DoorbirdRecordingDelegate({ accessory: {}, audioSupport: false, debug: () => {}, ffmpegOptions: {}, fps: 15,
+      hap: { HDSProtocolSpecificErrorReason }, livestream, log: Object.assign(() => {}, { info: () => {}, warn: () => {} }), name: "Test", verbose: false });
+    let processes = 0;
+
+    delegate.recordingActive = true;
+    delegate.config = {};
+    delegate.startTransmitting = () => {
+      const id = (++processes).toString();
+
+      delegate.process = {
+        abort: () => {},
+        stream: async function *() {
+          yield { bytes: Buffer.from("init" + id), kind: "init" };
+
+          // The second process delivers only its init segment and ends.
+          if(id === "1") {
+            yield { bytes: Buffer.from("first"), kind: "media" };
+            yield { bytes: Buffer.from("stale"), kind: "media" };
+          }
+        }
+      };
+      delegate.transmitting = true;
+      return true;
+    };
+
+    const packets = [];
+    const start = Date.now();
+
+    for await (const packet of delegate.handleRecordingStreamRequest(1, new AbortController().signal)) {
+      packets.push(packet.isLast ? "end" : packet.data.toString());
+
+      if(packets.length === 2) {
+        setTimeout(() => livestream.emit(event), 100);
+      }
+    }
+
+    assert.deepEqual(packets, (event === "terminated") ? [ "init1", "first", "end" ] : [ "init1", "first", "init2", "end" ]);
+    assert.ok((Date.now() - start) < 2000, "the pause ended with the " + event);
+  });
+}

@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { format } from "node:util";
+import http from "node:http";
+import net from "node:net";
+import { DoorbirdAudioRelay } from "../dist/doorbird-audio-relay.js";
 import { DoorbirdLivestream } from "../dist/doorbird-livestream.js";
 import { isVideoKeyframe } from "../dist/doorbird-util.js";
 import { isKeyframe } from "homebridge-plugin-utils";
@@ -110,4 +113,36 @@ test("Only a sync sample on the video track counts as a keyframe, not the audio-
 
   // The trap: homebridge-plugin-utils reads only the first track fragment.
   assert.equal(isKeyframe(audioOnlyFragment), true);
+});
+
+test("The buffer recovers when the audio relay could not open its port, and never starts FFmpeg without it", async (t) => {
+  const factory = new TestLivestreamProcessFactory();
+  const { lines, log } = capturingLog();
+  const audioRelay = new DoorbirdAudioRelay({ debug: () => {}, log, name: "Test",
+    openReceive: () => http.request({ hostname: "127.0.0.1", method: "GET", path: "/", port: 1 }) });
+  const livestream = new DoorbirdLivestream({ audioRelay, debug: () => {}, ffmpegOptions: {}, log, name: "Test", processFactory: factory,
+    rtspUrl: "rtsp://doorbird/stream" });
+
+  t.after(() => livestream.stop());
+  t.mock.method(net.Server.prototype, "listen", function() {
+    process.nextTick(() => this.emit("error", Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" })));
+  }, { times: 1 });
+
+  livestream.acquire("hksv");
+  await waitUntil(() => factory.createCalls.length === 1, { description: "FFmpeg launched", timeoutMs: 5000 });
+
+  assert.equal(lines.error.filter((line) => line.includes("EADDRINUSE")).length, 1);
+  assert.match(factory.createCalls[0].init.args.filter((argument) => argument.startsWith("tcp://"))[0], /^tcp:\/\/127\.0\.0\.1:[1-9]\d*$/);
+
+  factory.createCalls[0].process.resolveInit(initSegment);
+  factory.createCalls[0].process.feed(keyframeFragment);
+  await waitUntil(() => livestream.isReady, { description: "buffer ready", timeoutMs: 2000 });
+});
+
+test("Waiting for a buffer that is not running fails right away", async () => {
+  const livestream = new DoorbirdLivestream({ audioRelay: {}, debug: () => {}, ffmpegOptions: {}, log: () => {}, name: "Test", rtspUrl: "" });
+  const start = Date.now();
+
+  assert.equal(await livestream.whenReady(1000), false);
+  assert.ok((Date.now() - start) < 500);
 });

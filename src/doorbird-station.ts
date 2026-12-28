@@ -47,6 +47,8 @@ export class DoorbirdStation {
   ffmpegOptions: FfmpegOptions | null = null;
   private hap: HAP;
   livestream: DoorbirdLivestream | null = null;
+  private lightResetTimer?: NodeJS.Timeout;
+  private loginRetryResolve?: () => void;
   private loginRetryTimer?: NodeJS.Timeout;
   private lockEventTimers: { [index: string]: NodeJS.Timeout };
   private nightVision: boolean;
@@ -54,7 +56,9 @@ export class DoorbirdStation {
   options: string[];
   private log: Logging;
   private motionCommand = false;
+  private motionCommandTimer?: NodeJS.Timeout;
   private motionEvent: boolean;
+  private motionEventTimer?: NodeJS.Timeout;
   name: string;
   private primaryRelay: string;
   private relayCurrentState: { [index: string]: CharacteristicValue};
@@ -97,7 +101,9 @@ export class DoorbirdStation {
     this.dbApi = new DoorbirdApi(platform, this.name, doorbirdConfig.ip, doorbirdConfig.username, doorbirdConfig.password);
     this.api.on(APIEvent.SHUTDOWN, () => {
       this.shutdown = true;
-      clearTimeout(this.loginRetryTimer);
+      [ this.lightResetTimer, this.loginRetryTimer, this.motionCommandTimer, this.motionEventTimer, this.nightVisionTimer, ...Object.values(this.lockEventTimers) ]
+        .forEach((timer) => clearTimeout(timer));
+      this.loginRetryResolve?.();
       this.dbApi.stopEventMonitor();
     });
     this.configureDoorbird().catch((error: unknown) => {
@@ -110,7 +116,7 @@ export class DoorbirdStation {
   private async login(): Promise<string | null> {
     let delay = DOORBIRD_EVENTS_RETRY_DELAY;
 
-    for(let first = true; ; first = false) {
+    for(let first = true; !this.shutdown; first = false) {
       const success = await this.dbApi.login(first); // eslint-disable-line no-await-in-loop
 
       // Homebridge shut down in the meantime. A successful login has opened the events connection again.
@@ -129,12 +135,15 @@ export class DoorbirdStation {
 
       const pause = delay;
 
-      await new Promise((resolve) => { // eslint-disable-line no-await-in-loop
+      await new Promise<void>((resolve) => { // eslint-disable-line no-await-in-loop
+        this.loginRetryResolve = resolve;
         this.loginRetryTimer = setTimeout(resolve, pause);
       });
 
       delay = Math.min(delay * 2, DOORBIRD_EVENTS_RETRY_DELAY_MAX);
     }
+
+    return null;
   }
 
   // Configure the Doorbird for HomeKit.
@@ -335,7 +344,8 @@ export class DoorbirdStation {
         if(resetLight) {
           const self = this;
 
-          setTimeout(() => {
+          clearTimeout(this.lightResetTimer);
+          this.lightResetTimer = setTimeout(() => {
             lightService!.getCharacteristic(this.hap.Characteristic.On).updateValue(self.nightVision);
           }, 100);
         }
@@ -437,7 +447,6 @@ export class DoorbirdStation {
             self.log("%s: Relay %s locked (auto-initiated after %s seconds).", self.name, relay, DOORBIRD_UNLOCK_DURATION);
           }, 1000 * DOORBIRD_UNLOCK_DURATION);
 
-          this.log("%s: Doorbird night vision activated for %s minutes.", this.name, DOORBIRD_NIGHTVISION_DURATION / 60);
           callback(null);
         });
     }
@@ -498,8 +507,14 @@ export class DoorbirdStation {
     // Configure the livestream buffer that feeds the live view and HomeKit Secure Video. It needs the camera URL, and the streaming delegate needs it.
     await this.configureLivestream();
 
+    const twoWayAudio = await this.twoWayAudioEnabled();
+
+    if(this.shutdown) {
+      return false;
+    }
+
     // Configure the video stream and inform HomeKit about it.
-    this.streamingDelegate = new DoorbirdStreamingDelegate(this, await this.twoWayAudioEnabled(),
+    this.streamingDelegate = new DoorbirdStreamingDelegate(this, twoWayAudio,
       { ffmpegOptions: this.ffmpegOptions, livestream: this.livestream });
     this.accessory.configureController(this.streamingDelegate.controller);
 
@@ -515,6 +530,11 @@ export class DoorbirdStation {
     }
 
     const ffmpegOptions = this.ffmpegOptions = await this.platform.ffmpegOptions(this.name);
+
+    // Homebridge shut down in the meantime: nobody would stop the buffer again.
+    if(this.shutdown) {
+      return false;
+    }
 
     if(!ffmpegOptions) {
       this.log.warn("%s: Unable to query FFmpeg, streaming directly from the Doorbird.", this.name);
@@ -582,13 +602,7 @@ export class DoorbirdStation {
     }
 
     // Reflect our status in HomeKit.
-    const lightService = this.accessory.getService(this.hap.Service.Lightbulb);
-
-    if(!lightService) {
-      return false;
-    }
-
-    lightService!.getCharacteristic(this.hap.Characteristic.On).updateValue(this.nightVision);
+    this.accessory.getService(this.hap.Service.Lightbulb)?.getCharacteristic(this.hap.Characteristic.On).updateValue(this.nightVision);
 
     // We've activated the light, now set a timer to turn it off in HomeKit. The light is automatically turned off after
     // 3 minutes on the Doorbird itself. It's not user-configurable.
@@ -597,12 +611,12 @@ export class DoorbirdStation {
 
     this.nightVisionTimer = setTimeout(() => {
       self.nightVision = false;
-      self.accessory.getService(this.hap.Service.Lightbulb)!.getCharacteristic(this.hap.Characteristic.On).updateValue(self.nightVision);
+      self.accessory.getService(this.hap.Service.Lightbulb)?.getCharacteristic(this.hap.Characteristic.On).updateValue(self.nightVision);
 
       // We also check to see if we're currently doing something that requires this light on. In practice,
       // what it means is that video streaming needs to be validated.
-      if(this.streamingDelegate.needNightVision) {
-        this.activateNightVision();
+      if(this.streamingDelegate?.needNightVision) {
+        void this.activateNightVision();
       }
     }, 1000 * DOORBIRD_NIGHTVISION_DURATION);
 
@@ -642,7 +656,7 @@ export class DoorbirdStation {
 
     // Reset our motion event after DOORBIRD_MOTION_DURATION.
     const self = this;
-    setTimeout(() => {
+    this.motionEventTimer = setTimeout(() => {
       motionService.getCharacteristic(self.hap.Characteristic.MotionDetected).updateValue(false);
       self.motionEvent = false;
       self.debug("%s: Resetting motion event.", this.name);
@@ -656,7 +670,7 @@ export class DoorbirdStation {
     }
 
     this.motionCommand = true;
-    setTimeout(() => {
+    this.motionCommandTimer = setTimeout(() => {
       this.motionCommand = false;
     }, 1000 * DOORBIRD_MOTION_DURATION);
 

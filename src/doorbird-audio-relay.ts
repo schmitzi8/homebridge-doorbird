@@ -48,9 +48,10 @@ interface RelayClient {
 
 export class DoorbirdAudioRelay {
   private readonly clients = new Set<RelayClient>();
-  private connected = 0;
   private readonly debug: (message: string, ...parameters: unknown[]) => void;
   private failures = 0;
+  private firstAudio = 0;
+  private lastAudio = 0;
   private readonly log: Logging;
   private readonly name: string;
   private readonly openReceive: () => ClientRequest;
@@ -87,11 +88,29 @@ export class DoorbirdAudioRelay {
     await new Promise<void>((resolve, reject) => {
       const server = createServer((socket) => this.acceptClient(socket));
 
-      server.once("error", reject);
+      // The next start must be able to try again.
+      const onError = (error: Error): void => {
+        if(this.server === server) {
+          this.server = null;
+          this.stopped = true;
+        }
+
+        reject(error);
+      };
+
+      this.server = server;
+      server.once("error", onError);
+
+      // Stopped before the port was open: depending on the timing, Node reports only this, or still opens the port.
+      server.once("close", resolve);
       server.listen(0, "127.0.0.1", () => {
-        server.off("error", reject);
+        server.off("error", onError);
         server.on("error", (error: Error) => this.log.error("%s: Audio relay socket error: %s", this.name, error.message));
-        this.server = server;
+
+        if(this.server !== server) {
+          server.close();
+        }
+
         resolve();
       });
     });
@@ -114,6 +133,8 @@ export class DoorbirdAudioRelay {
     this.server?.close();
     this.server = null;
     this.recent = { blocks: [], bytes: 0 };
+    this.failures = 0;
+    this.stalled = false;
 
     this.debug("%s: Audio relay stopped (received %s KiB, padded %s ms, dropped %s ms, reconnects %s).", this.name,
       Math.round(this.statistics.received / 1024), Math.round(this.statistics.padded / 8), Math.round(this.statistics.dropped / 8), this.statistics.reconnects);
@@ -138,7 +159,7 @@ export class DoorbirdAudioRelay {
 
     const request = this.openReceive();
 
-    this.connected = 0;
+    this.firstAudio = 0;
     this.request = request;
 
     // The Doorbird sends a block of audio every 128 ms. A connection that stays quiet, before or after the response headers, is dead.
@@ -171,9 +192,11 @@ export class DoorbirdAudioRelay {
       }
 
       this.response = response;
-      this.connected = Date.now();
 
       response.on("data", (chunk: Buffer) => {
+        this.lastAudio = Date.now();
+        this.firstAudio ||= this.lastAudio;
+
         if(this.stalled) {
           this.stalled = false;
           this.log.info("%s: Audio from the Doorbird is back.", this.name);
@@ -233,8 +256,8 @@ export class DoorbirdAudioRelay {
 
     this.statistics.reconnects++;
 
-    // This connection worked, so whatever failed before it is history.
-    if(this.connected && ((Date.now() - this.connected) >= AUDIO_RELAY_MIN_CONNECTION)) {
+    // This connection worked, so whatever failed before it is history. Only audio counts: the Doorbird can accept a connection and stay silent.
+    if(this.firstAudio && ((this.lastAudio - this.firstAudio) >= AUDIO_RELAY_MIN_CONNECTION)) {
       this.failures = 0;
     }
 
@@ -243,7 +266,8 @@ export class DoorbirdAudioRelay {
     const delay = (attempt < 0) ? 0 : Math.min(1000 * Math.pow(2, attempt), AUDIO_RELAY_RECONNECT_MAX);
 
     if(++this.failures === 3) {
-      this.log.warn("%s: The Doorbird audio stream keeps failing, retrying every %s seconds.", this.name, AUDIO_RELAY_RECONNECT_MAX / 1000);
+      this.log.warn("%s: The Doorbird audio stream keeps failing, retrying in %s seconds, then less often, up to every %s seconds.", this.name, delay / 1000,
+        AUDIO_RELAY_RECONNECT_MAX / 1000);
     }
 
     this.reconnectTimer = setTimeout(() => {
